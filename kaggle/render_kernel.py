@@ -79,7 +79,8 @@ def probe():
     # Try GPU (angle-egl) first, fall back to software GL; keep the faster one that works.
     best = None
     sh("npx remotion gpu --gl=angle-egl 2>&1 | head -40", check=False)  # shows whether Chrome sees the T4 or falls back to SwiftShader
-    for gl in ["angle-egl", "angle", "swangle"]:
+    # CPU session (no nvidia-smi): only software GL works, skip the slow GPU probes
+    for gl in (["angle-egl", "angle", "swangle"] if shutil.which("nvidia-smi") else ["swangle"]):
         t = time.time(); rc = render(gl, "0-29", "/tmp/probe.mp4"); dt = round(time.time() - t, 1)
         T[f"probe_{gl}"] = dt if rc == 0 else f"fail rc={rc}"
         if rc == 0 and (best is None or dt < best[1]): best = (gl, dt)
