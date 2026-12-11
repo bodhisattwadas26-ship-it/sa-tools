@@ -47,7 +47,7 @@ jobs:
           kaggle kernels output "$K" -p in -o || true
           cat in/timing.json 2>/dev/null || true
           [ -f work/render.json ] || tar -c in | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:ARTIFACT_KEY -out in.enc  # test run artifact, encrypted
-          { echo '## Kaggle render'; echo '```'; cat in/timing.json 2>/dev/null; grep -E '^== |gpu use' in/render.log 2>/dev/null; tail -40 in/render.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '## Kaggle render'; echo '```'; cat in/timing.json 2>/dev/null; grep -E '^== |gpu use|GPU_PROOF' in/render.log 2>/dev/null; tail -40 in/render.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Test run -> blink/glitch check of the raw Kaggle video (summary)
         if: steps.st.outputs.state == 'done' && hashFiles('d/work/render.json') == ''
         run: |

@@ -126,6 +126,8 @@ def probe():
         if ok and (best is None or dt < best[1]): best = (cfg, dt)
     if not best: raise SystemExit("no GL backend worked")
     GL["cfg"] = best[0]; T["gl"] = "/".join(best[0])
+    # proof line for the run log / render-collect summary (grep GPU_PROOF)
+    log("GPU_PROOF", json.dumps({"gpus": GPUS, "cfg": T["gl"], "probe": T[f"probe_{best[0][0].split('-')[0]}_{best[0][1]}"]}))
 
 CHUNK = 300
 def total_frames():
@@ -166,6 +168,7 @@ def full():
         for x in th: x.start()
         for x in th: x.join()
     T["render_gpu"] = w.use
+    log("GPU_PROOF render", json.dumps({"cfg": T["gl"], "workers": workers, "per_gpu": w.use}))
     if errs: raise SystemExit(errs[0])
     parts = [f for _, _, f in parts]
     open("/tmp/list.txt", "w").write("".join(f"file '{x}'\n" for x in parts))
