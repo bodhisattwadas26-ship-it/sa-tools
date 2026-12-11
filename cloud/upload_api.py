@@ -3,12 +3,15 @@
   python upload_api.py auth                 one-time browser consent -> secrets\\token_upload.json
   python upload_api.py check                dry run: refresh token, show channel + scopes + default tags (uploads nothing)
   python upload_api.py tags                 rebuild default_tags.txt from the tags shared by the last uploads
-  python upload_api.py upload FILE.mp4 --title "..." --desc-file desc.txt --extra-tag "emu war"
+  python upload_api.py upload FILE.mp4 --title "..." --desc-file desc.txt --extra-tag "emu war" [--publish fri [--publish-time 18:30]]
 
+--publish tue|fri: stays Private now, YouTube makes it Public by itself on the next Tuesday/Friday (IST, strictly after
+today; default 18:30 IST). Thu-night run -> tue, Fri run -> fri (user rule 2026-12-11).
 Uploads are always PRIVATE, AI label on (containsSyntheticMedia), not made for kids, category left to YouTube.
 Never prints tokens or the client secret. secrets\\token.json (analytics) is never touched.
 """
 import argparse, base64, hashlib, http.server, json, os, secrets as rnd, sys, time, urllib.parse, webbrowser
+import datetime as dt
 import requests
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -141,6 +144,19 @@ def check():
     sys.exit(0 if ok else 1)
 
 
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+
+
+def publish_at(day, hhmm="18:30", now=None):
+    """Next <day> strictly after today's IST date, at hhmm IST, as RFC3339 UTC (what status.publishAt wants)."""
+    now = now or dt.datetime.now(IST)
+    today = now.astimezone(IST).date()
+    d = today + dt.timedelta(days=(DAYS[day] - today.weekday() - 1) % 7 + 1)
+    h, m = map(int, hhmm.split(":"))
+    return dt.datetime(d.year, d.month, d.day, h, m, tzinfo=IST).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def upload(a):
     assert os.path.getsize(a.file) > 0, "empty video file"
     desc = open(a.desc_file, encoding="utf-8").read().strip()
@@ -151,6 +167,9 @@ def upload(a):
                     "defaultLanguage": "hi-Latn", "defaultAudioLanguage": "hi"},  # Hindi audio; title/desc = Hindi (Latin)
         "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True},
     }
+    if a.publish:
+        body["status"]["publishAt"] = publish_at(a.publish, a.publish_time)
+        print("publishAt", body["status"]["publishAt"], "(UTC)")
     tok, _ = access_token()
     size = os.path.getsize(a.file)
     def start():
@@ -194,7 +213,7 @@ def upload(a):
             sent = int(rng.split("-")[1]) + 1 if rng else 0
     s = v.get("status", {})
     print(f"VIDEO_ID={v['id']}")
-    print(f"privacy={s.get('privacyStatus')} syntheticMedia={s.get('containsSyntheticMedia')} tags={len(v['snippet'].get('tags', []))}")
+    print(f"privacy={s.get('privacyStatus')} publishAt={s.get('publishAt', '-')} syntheticMedia={s.get('containsSyntheticMedia')} tags={len(v['snippet'].get('tags', []))}")
     print(f"Studio: https://studio.youtube.com/video/{v['id']}/edit")
 
 
@@ -203,8 +222,12 @@ if __name__ == "__main__":
     p.add_argument("cmd", choices=["auth", "check", "tags", "upload"])
     p.add_argument("file", nargs="?")
     p.add_argument("--title"); p.add_argument("--desc-file"); p.add_argument("--extra-tag", default="")
+    p.add_argument("--publish", choices=list(DAYS), default=None); p.add_argument("--publish-time", default="18:30")
     a = p.parse_args()
     if a.cmd == "upload" and not (a.file and a.title and a.desc_file):
         p.error("upload needs FILE --title --desc-file")
     assert tag_chars(["a b", "cd"]) == 8  # self-check of the 500-char rule
+    fri = dt.datetime(2026, 12, 11, 3, 0, tzinfo=IST)  # self-check: Fri 2:52 AM run -> Tue 15 Dec, Fri run -> Fri 18 Dec
+    assert publish_at("tue", now=fri) == "2026-12-15T13:00:00Z" and publish_at("fri", now=fri) == "2026-12-18T13:00:00Z"
+    assert publish_at("fri", now=fri + dt.timedelta(days=1)) == "2026-12-18T13:00:00Z"  # upload slipped to Saturday
     {"auth": auth, "check": check, "tags": tags_cmd}.get(a.cmd, lambda: upload(a))()
