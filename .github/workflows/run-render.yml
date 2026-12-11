@@ -7,7 +7,7 @@ name: run-render
 on:
   workflow_dispatch:
     inputs:
-      ref: { description: "branch in the private data repo (vars.DATA_REPO)", required: true }
+      ref: { description: "branch in the private data repo (vars.DATA_REPO); empty = Gimli 2K GPU benchmark (kernel stickman-render-test)", required: false, default: "" }
 permissions: { contents: write }
 jobs:
   render:
@@ -17,19 +17,29 @@ jobs:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
       TOOLS_CACHE: "1"  # attach the prebuilt Kaggle "stickman-tools" output (Node + node_modules + browser)
-    defaults: { run: { working-directory: d } }
     steps:
       - uses: actions/checkout@v5
       - name: Private data repo -> d/ (all data, reports and run branches live there)
+        if: inputs.ref != ''
         uses: actions/checkout@v5
         with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
       - run: pip install -q -U kaggle
-      - name: Push the render to Kaggle (CPU only)
+      - name: Push the render to Kaggle (GPU T4 x2, CPU if Kaggle refuses the GPU)
         run: |
-          A=(work/remotion "$(jq -r .entry work/render.json)" "$(jq -r .comp work/render.json)" "$(jq -r '.frames // ""' work/render.json)" /tmp/kernel)
-          KAGGLE_GPU=0 python ../kaggle/make_kernel.py "${A[@]}"  # user rule 2026-12-11: Kaggle CPU only, never GPU
-          kaggle kernels push -p /tmp/kernel
+          if [ -n "${{ inputs.ref }}" ]; then J=d/work/render.json
+            A=(d/work/remotion "$(jq -r .entry $J)" "$(jq -r .comp $J)" "$(jq -r '.frames // ""' $J)" /tmp/kernel)
+          else A=(render/remotion src/sandboxes/gimli/index.tsx GimliShort2K "" /tmp/kernel); export KERNEL=stickman-render-test BENCH=1; fi
+          # user rule 2026-12-11 22:52 IST: Kaggle GPU T4 x2 ("NvidiaTeslaT4" = T4 x2). If Kaggle refuses it
+          # (weekly GPU quota used up), push the same render as a CPU session; the kernel itself also falls back
+          # to software GL when it finds no working GPU.
+          python kaggle/make_kernel.py "${A[@]}"
+          if ! kaggle kernels push -p /tmp/kernel --accelerator NvidiaTeslaT4; then
+            echo "GPU push refused -> CPU session"
+            KAGGLE_GPU=0 python kaggle/make_kernel.py "${A[@]}"; kaggle kernels push -p /tmp/kernel
+          fi
       - name: Mark render pending (render-collect looks for this file)
+        if: inputs.ref != ''
+        working-directory: d
         run: |
           git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
           mkdir -p work/qa && rm -f work/qa/render_run.json work/qa/render_error.txt

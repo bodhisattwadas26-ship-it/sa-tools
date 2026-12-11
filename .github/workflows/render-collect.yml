@@ -9,7 +9,7 @@ name: render-collect
 on:
   workflow_dispatch:
     inputs:
-      ref: { description: "branch in the private data repo (vars.DATA_REPO)", required: true }
+      ref: { description: "branch in the private data repo (vars.DATA_REPO); empty = the run-render GPU benchmark (kernel stickman-render-test)", required: false, default: "" }
 permissions: { contents: write }
 concurrency: { group: "render-collect-${{ inputs.ref }}", cancel-in-progress: false }
 jobs:
@@ -32,21 +32,27 @@ jobs:
           if [ -f work/render.json ] && [ ! -f work/qa/render_pending.json ]; then echo "nothing pending"; exit 0; fi
           pip install -q -U kaggle
           U=$(echo "$KAGGLE_USERNAME" | tr -d ' \r\n' | sed 's#/*$##; s#.*/##; s#^@##' | tr 'A-Z' 'a-z')  # same cleanup as make_kernel.py
-          s=$(kaggle kernels status "$U/stickman-render" 2>&1 | tail -1); echo "$s"
-          kaggle kernels logs "$U/stickman-render" 2>/dev/null | grep -oE '(Rendered|Encoded) [0-9]+/[0-9]+|== [a-z_]+[^"]*' | tail -1 | sed 's/^/progress: /' || true
+          K="$U/stickman-render"; [ -n "${{ inputs.ref }}" ] || K="$U/stickman-render-test"
+          s=$(kaggle kernels status "$K" 2>&1 | tail -1); echo "$s"
+          kaggle kernels logs "$K" 2>/dev/null | grep -oE '(Rendered|Encoded) [0-9]+/[0-9]+|== [a-z_]+[^"]*' | tail -1 | sed 's/^/progress: /' || true
           case "$s" in
             *COMPLETE*|*complete*) echo "state=done" >> "$GITHUB_OUTPUT";;
             *ERROR*|*error*|*CANCEL*|*cancel*) echo "state=failed" >> "$GITHUB_OUTPUT";;
             *) echo "still rendering";;
           esac
-          echo "K=$U/stickman-render" >> "$GITHUB_ENV"
+          echo "K=$K" >> "$GITHUB_ENV"
       - name: Download Kaggle output
         if: steps.st.outputs.state != ''
         run: |
           kaggle kernels output "$K" -p in -o || true
           cat in/timing.json 2>/dev/null || true
           [ -f work/render.json ] || tar -c in | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:ARTIFACT_KEY -out in.enc  # test run artifact, encrypted
-          { echo '## Kaggle render'; echo '```'; cat in/timing.json 2>/dev/null; tail -40 in/render.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '## Kaggle render'; echo '```'; cat in/timing.json 2>/dev/null; grep -E '^== |gpu use' in/render.log 2>/dev/null; tail -40 in/render.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Test run -> blink/glitch check of the raw Kaggle video (summary)
+        if: steps.st.outputs.state == 'done' && hashFiles('d/work/render.json') == ''
+        run: |
+          sudo apt-get install -y -qq ffmpeg >/dev/null; pip install -q numpy
+          { echo '## blink check'; echo '```'; python ../pipeline/10_research_tools/blink_check.py in/out.mp4 --seams 300 2>&1 | tail -15; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
       - name: Test run (no work/render.json) -> raw output artifact
         if: steps.st.outputs.state != '' && hashFiles('d/work/render.json') == ''
         uses: actions/upload-artifact@v6
