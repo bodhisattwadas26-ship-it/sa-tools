@@ -1,0 +1,6 @@
+# WHAT-IF science Shorts searches (used by research.py scan --type whatif or all). Lines starting with # are ignored.
+agar ho jaye to kya hoga shorts
+kya hoga agar science hindi shorts
+what if hindi science shorts
+agar duniya science facts shorts
+what would happen if shorts

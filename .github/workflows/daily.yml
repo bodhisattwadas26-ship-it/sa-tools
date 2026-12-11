@@ -1,0 +1,46 @@
+name: daily-competitors
+on:
+  schedule:
+    - cron: "37 16 * * *"   # every day 22:07 IST (off the busy :30 minute; GitHub may still start late)
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { working-directory: d } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private data repo -> d/ (all data, reports and run branches live there)
+        uses: actions/checkout@v4
+        with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python ../snapshot.py competitors > /dev/null && python ../competitors.py > /dev/null  # public logs: no competitor/channel data
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      - name: Own Shorts R0 verifier (TRIAL R0 rules, 2026-12-08)
+        continue-on-error: true
+        run: python ../snapshot.py own > /dev/null && python ../r0.py > /dev/null
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      - name: 72 h autopsy + DOUBLE DOWN (2026-12-09)
+        continue-on-error: true
+        run: python ../autopsy.py > /dev/null
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      - run: |
+          git config user.name "report-bot"
+          git config user.email "report-bot@users.noreply.github.com"
+          git add -A data reports
+          git commit -qm "Competitor snapshot $(date -u +%F)" || exit 0
+          git pull -q --rebase && git push -q

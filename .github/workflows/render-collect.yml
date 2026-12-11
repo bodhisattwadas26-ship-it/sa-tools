@@ -1,0 +1,91 @@
+name: render-collect
+# Step 2 of 2 of a cloud video render. Dispatch on the run branch:
+#   gh api -X POST repos/<owner>/<repo>/actions/workflows/render-collect.yml/dispatches -f ref=<branch>
+# No work/qa/render_pending.json -> exits at once. Kaggle still running -> exits at once (~1 billed min).
+# Kaggle done -> download out.mp4, audio mix, mux + subtitles, QA, stills, artifact "final", commit
+# work/qa/render_run.json (run_id of THIS run, read by run-upload) and remove the pending marker.
+# Kaggle failed -> commits work/qa/render_error.txt (log tail) and removes the marker.
+# Branch without work/render.json (kaggle-render test) -> just saves Kaggle's output as artifact "kaggle-render".
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "branch in the private data repo (vars.DATA_REPO)", required: true }
+permissions: { contents: write }
+concurrency: { group: "render-collect-${{ inputs.ref }}", cancel-in-progress: false }
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      ARTIFACT_KEY: ${{ secrets.ARTIFACT_KEY }}
+    defaults: { run: { working-directory: d } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private data repo -> d/ (all data, reports and run branches live there)
+        uses: actions/checkout@v4
+        with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
+      - name: Kaggle status
+        id: st
+        run: |
+          if [ -f work/render.json ] && [ ! -f work/qa/render_pending.json ]; then echo "nothing pending"; exit 0; fi
+          pip install -q -U kaggle
+          U=$(echo "$KAGGLE_USERNAME" | tr -d ' \r\n' | sed 's#/*$##; s#.*/##; s#^@##' | tr 'A-Z' 'a-z')  # same cleanup as make_kernel.py
+          s=$(kaggle kernels status "$U/stickman-render" 2>&1 | tail -1); echo "$s"
+          kaggle kernels logs "$U/stickman-render" 2>/dev/null | grep -oE '(Rendered|Encoded) [0-9]+/[0-9]+|== [a-z_]+[^"]*' | tail -1 | sed 's/^/progress: /' || true
+          case "$s" in
+            *COMPLETE*|*complete*) echo "state=done" >> "$GITHUB_OUTPUT";;
+            *ERROR*|*error*|*CANCEL*|*cancel*) echo "state=failed" >> "$GITHUB_OUTPUT";;
+            *) echo "still rendering";;
+          esac
+          echo "K=$U/stickman-render" >> "$GITHUB_ENV"
+      - name: Download Kaggle output
+        if: steps.st.outputs.state != ''
+        run: |
+          kaggle kernels output "$K" -p in -o || true
+          cat in/timing.json 2>/dev/null || true
+          [ -f work/render.json ] || tar -c in | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:ARTIFACT_KEY -out in.enc  # test run artifact, encrypted
+          { echo '## Kaggle render'; echo '```'; cat in/timing.json 2>/dev/null; tail -40 in/render.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Test run (no work/render.json) -> raw output artifact
+        if: steps.st.outputs.state != '' && hashFiles('d/work/render.json') == ''
+        uses: actions/upload-artifact@v4
+        with: { name: kaggle-render, path: d/in.enc, retention-days: 1 }
+      - name: Record failure
+        if: steps.st.outputs.state == 'failed' && hashFiles('d/work/render.json') != ''
+        run: |
+          git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
+          { echo "Kaggle render failed (collect run $GITHUB_RUN_ID)"; tail -80 in/render.log 2>/dev/null; } > work/qa/render_error.txt
+          git rm -q work/qa/render_pending.json; git add work/qa && git commit -qm "render failed" && git push -q
+          exit 1
+      - name: Assemble (audio mix, mux + subtitles) + QA
+        if: steps.st.outputs.state == 'done' && hashFiles('d/work/render.json') != ''
+        run: |
+          test -s in/out.mp4
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core >/dev/null; pip install -q numpy scipy scenedetect[opencv-headless]
+          [ -f work/audio/mix.wav ] || (cd work/audio && python mix.py)
+          SUBS=$(jq -r '.subs // ""' work/render.json)
+          bash ../cloud/finalize.sh in/out.mp4 work/audio/mix.wav final.mp4 $SUBS
+          mkdir -p work/qa work/stills
+          git clone -q https://github.com/kajisho5/ffmpeg-skill /tmp/ffs && git -C /tmp/ffs checkout -q f282621d55f25e8ded02afb369e7b996918b6854
+          { python ../pipeline/10_research_tools/glitch_check.py final.mp4; python ../pipeline/10_research_tools/pacing.py file final.mp4;
+            PYTHONPATH=/tmp/ffs/scripts python /tmp/ffs/scripts/check.py final.mp4 --platform shorts; } > work/qa/qa.txt 2>&1 || true
+          ffmpeg -v error -i final.mp4 -vf "fps=2,scale=360:-2" -q:v 5 work/stills/s%03d.jpg
+          tail -30 work/qa/qa.txt
+          # public repo: anyone signed in can download artifacts, so only an encrypted copy is uploaded
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:ARTIFACT_KEY -in final.mp4 -out final.enc
+      - uses: actions/upload-artifact@v4
+        if: steps.st.outputs.state == 'done' && hashFiles('d/work/render.json') != ''
+        with: { name: final, path: d/final.enc, retention-days: 1 }
+      - name: Assemble failed -> record it so the session's wait loop stops
+        if: failure() && steps.st.outputs.state == 'done' && hashFiles('d/work/render.json') != ''
+        run: |
+          git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
+          echo "Kaggle render OK but assemble/QA failed: see collect run $GITHUB_RUN_ID log" > work/qa/render_error.txt
+          git rm -q work/qa/render_pending.json; git add work/qa && git commit -qm "assemble failed" && git push -q
+      - name: Commit QA + stills, clear the pending marker
+        if: steps.st.outputs.state == 'done' && hashFiles('d/work/render.json') != ''
+        run: |
+          git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
+          echo "{\"run_id\": \"$GITHUB_RUN_ID\"}" > work/qa/render_run.json
+          git rm -q work/qa/render_pending.json; git add work/qa work/stills && git commit -qm "render QA" && git push -q

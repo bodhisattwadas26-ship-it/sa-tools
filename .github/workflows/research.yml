@@ -1,0 +1,50 @@
+name: research
+# Cloud STEP 0: runs research.py (yt-dlp + "Most replayed" heat map) on a GitHub runner, which can reach YouTube.
+# Claude pushes work/research.json {"type":"true|whatif","story":"<story name or empty>"} on its run branch;
+# results are committed back to work/research/ (RESEARCH.md + research.json + STATUS.txt).
+# Never blocks a run: if YouTube blocks a step, STATUS.txt says so and the run uses TubeLab + API (CLOUD_RUN.md).
+# Public repo: dispatched by the session with only the private branch name; type/story come from work/research.json there
+# (inputs are visible on public run pages, so the story never goes in one).
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "branch in the private data repo (vars.DATA_REPO)", required: true }
+permissions: { contents: write }
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { working-directory: d } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private data repo -> d/ (all data, reports and run branches live there)
+        uses: actions/checkout@v4
+        with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -U yt-dlp youtube-transcript-api youtube-comment-downloader
+      - name: Run research.py
+        env:  # Data API fallback for stats when yt-dlp is bot-blocked (same OAuth as daily.yml)
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          set -o pipefail
+          T=""; S=""
+          if [ -f work/research.json ]; then T=$(jq -r '.type // ""' work/research.json); S=$(jq -r '.story // ""' work/research.json); fi
+          T=${T:-whatif}
+          O="$PWD/work/research"; rm -rf "$O"; mkdir -p "$O"; R=$GITHUB_WORKSPACE/pipeline/10_research_tools/research.py
+          scan=ok; story=skipped
+          timeout 25m python $R scan --type "$T" --out "$O" > "$O/scan.log" 2>&1 || scan=failed
+          if [ -n "$S" ]; then story=ok; timeout 12m python $R story --story "$S" --out "$O" > "$O/story.log" 2>&1 || story=failed; fi
+          heat=$(python3 -c "import json;d=json.load(open('$O/research.json'));print(sum(1 for x in d.get('story_peaks',[]) if x.get('peaks')))" 2>/dev/null || echo 0)
+          blocked=$(cat "$O"/*.log 2>/dev/null | grep -ci "not a bot" || true)
+          { echo "date: $(date -u +%FT%TZ)"; echo "type: $T"; echo "story: $S"; echo "scan: $scan"; echo "story_deepdive: $story";
+            echo "videos_with_heatmap: $heat"; echo "bot_block_lines: $blocked";
+            echo "fallback: if scan failed or RESEARCH.md is thin, use TubeLab + API as CLOUD_RUN.md says"; } > "$O/STATUS.txt"
+          grep -E "^(scan|story_deepdive|videos_with_heatmap|bot_block_lines):" "$O/STATUS.txt"  # public log: no topic names
+      - name: Commit results
+        if: always()
+        run: |
+          git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
+          git add work/research && git commit -qm "research results" && git pull -q --rebase && git push -q || true

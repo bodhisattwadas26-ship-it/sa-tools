@@ -1,0 +1,42 @@
+name: weekly-report
+on:
+  schedule:
+    - cron: "37 16 * * 1"   # Monday 22:07 IST, same minute as that day's competitor snapshot
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+    defaults: { run: { working-directory: d } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private data repo -> d/ (all data, reports and run branches live there)
+        uses: actions/checkout@v4
+        with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python ../snapshot.py own > /dev/null  # public logs: no competitor/channel data
+      - run: python ../report.py > /dev/null
+      - name: Weekly history + comment mining (2026-12-09)
+        if: always()
+        continue-on-error: true
+        run: python ../autopsy.py weekly > /dev/null && python ../comments.py > /dev/null
+      - name: Growth rules + LEARNINGS.md for the laptop STEP 0 (2026-12-09)
+        if: always()
+        continue-on-error: true
+        run: python ../learn.py > /dev/null
+      - if: always()
+        run: |
+          git config user.name "report-bot"
+          git config user.email "report-bot@users.noreply.github.com"
+          git add -A data reports scripts
+          git commit -qm "Weekly report $(date -u +%F)" || exit 0
+          git pull -q --rebase && git push -q

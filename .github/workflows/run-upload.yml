@@ -1,0 +1,49 @@
+name: run-upload
+# After the score gate passes, Claude pushes work/upload.json {"title":..., "desc":..., "tag":...}.
+# Uploads the "final" artifact of the last run-render (Private, AI label, upload_api.py rules) and writes
+# scripts/<video_id>.json on main for the analytics line-at-drop feature.
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "branch in the private data repo (vars.DATA_REPO)", required: true }
+permissions: { contents: write, actions: read }
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YOUTUBE_UPLOAD_TOKEN: ${{ secrets.YOUTUBE_UPLOAD_TOKEN }}
+      DRIVE_UPLOAD_TOKEN: ${{ secrets.DRIVE_UPLOAD_TOKEN }}
+      ARTIFACT_KEY: ${{ secrets.ARTIFACT_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    defaults: { run: { working-directory: d } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private data repo -> d/ (all data, reports and run branches live there)
+        uses: actions/checkout@v4
+        with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
+      - run: pip install -q requests
+      - name: Get the final MP4 from the render run
+        run: |
+          gh run download "$(jq -r .run_id work/qa/render_run.json)" -R "$GITHUB_REPOSITORY" -n final -D .
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:ARTIFACT_KEY -in final.enc -out final.mp4 && rm final.enc
+      - name: Upload (Private)
+        run: |
+          jq -r .desc work/upload.json > /tmp/desc.txt
+          cd ../cloud && python upload_api.py upload "$OLDPWD/final.mp4" --title "$(jq -r .title "$OLDPWD/work/upload.json")" --desc-file /tmp/desc.txt --extra-tag "$(jq -r '.tag // ""' "$OLDPWD/work/upload.json")" > /tmp/up.txt  # public log: no title
+          grep -o 'VIDEO_ID=.*' /tmp/up.txt | cut -d= -f2 > "$OLDPWD/work/video_id.txt"
+      - name: Save the final MP4 in Drive videos/ (skipped until secret DRIVE_UPLOAD_TOKEN exists)
+        if: env.DRIVE_UPLOAD_TOKEN != ''
+        run: |
+          N="$(jq -r .title work/upload.json | tr -cd '[:alnum:] _-' | cut -c1-80) [$(cat work/video_id.txt)].mp4"
+          mv final.mp4 "$N" && python ../cloud/drive_save.py save "$N" > /dev/null
+      - name: Commit result + script timings to main
+        run: |
+          git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
+          S=$(git rev-parse HEAD); V=$(cat work/video_id.txt); git add work/video_id.txt && git commit -qm "uploaded $V" && git push -q
+          [ -f work/script_lines.json ] || exit 0
+          git fetch -q origin main && git checkout -q -B main origin/main && git checkout -q "$S" -- work/script_lines.json
+          mkdir -p scripts && jq --arg v "$V" '. + {video_id:$v}' work/script_lines.json > "scripts/$V.json" && git rm -q --cached work/script_lines.json
+          git add "scripts/$V.json" && git commit -qm "scripts/$V.json (line timings)" && git push -q origin main

@@ -1,0 +1,36 @@
+name: run-render
+# Step 1 of 2 of a cloud video render. Claude pushes run/<slug> with work/render.json
+# {"entry":"src/...index.tsx","comp":"<id>","frames":"" ,"subs":"work/subs.ass" (optional)} plus work/remotion/
+# (Remotion project, no node_modules) and work/audio/ (mix.wav, or mix.py to make it).
+# This job only pushes the Kaggle kernel and commits work/qa/render_pending.json, then exits (~1 min) so no
+# Actions minutes burn while Kaggle renders. Step 2 = render-collect (dispatched by the session's wait loop).
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "branch in the private data repo (vars.DATA_REPO)", required: true }
+permissions: { contents: write }
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    defaults: { run: { working-directory: d } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private data repo -> d/ (all data, reports and run branches live there)
+        uses: actions/checkout@v4
+        with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
+      - run: pip install -q -U kaggle
+      - name: Push the render to Kaggle (GPU, falls back to CPU)
+        run: |
+          A=(work/remotion "$(jq -r .entry work/render.json)" "$(jq -r .comp work/render.json)" "$(jq -r '.frames // ""' work/render.json)" /tmp/kernel)
+          python ../kaggle/make_kernel.py "${A[@]}"
+          kaggle kernels push -p /tmp/kernel --accelerator NvidiaTeslaT4 || { KAGGLE_GPU=0 python ../kaggle/make_kernel.py "${A[@]}"; kaggle kernels push -p /tmp/kernel; }
+      - name: Mark render pending (render-collect looks for this file)
+        run: |
+          git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
+          mkdir -p work/qa && rm -f work/qa/render_run.json work/qa/render_error.txt
+          echo "{\"push_run_id\": \"$GITHUB_RUN_ID\", \"sha\": \"$(git rev-parse HEAD)\", \"pushed_at\": \"$(date -u +%FT%TZ)\"}" > work/qa/render_pending.json
+          git add -A work/qa && git commit -qm "render pending on Kaggle" && git push -q

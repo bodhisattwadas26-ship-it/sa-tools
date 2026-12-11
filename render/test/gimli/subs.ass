@@ -1,0 +1,54 @@
+﻿[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Sub,Segoe UI Black,78,&H00FFFFFF,&H00FFFFFF,&H00140A12,&H64000000,-1,0,0,0,100,100,1,0,1,7,2,2,90,90,500,1
+
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+Dialogue: 0,0:00:00.29,0:00:02.29,Sub,,0,0,0,,Iktalis hazaar feet par…
+Dialogue: 0,0:00:02.29,0:00:03.66,Sub,,0,0,0,,dono engine band.
+Dialogue: 0,0:00:03.66,0:00:05.95,Sub,,0,0,0,,Aur jahaz mein unhattar log.
+Dialogue: 0,0:00:06.12,0:00:07.33,Sub,,0,0,0,,Unnees sau tiraasi,
+Dialogue: 0,0:00:07.33,0:00:08.06,Sub,,0,0,0,,Canada.
+Dialogue: 0,0:00:08.06,0:00:09.30,Sub,,0,0,0,,Par udaan se pehle hi
+Dialogue: 0,0:00:09.30,0:00:10.76,Sub,,0,0,0,,ek galti ho chuki thi…
+Dialogue: 0,0:00:10.76,0:00:12.23,Sub,,0,0,0,,jo kisi ne nahi pakdi.
+Dialogue: 0,0:00:12.40,0:00:13.83,Sub,,0,0,0,,Pehle ek engine ruka.
+Dialogue: 0,0:00:13.83,0:00:14.68,Sub,,0,0,0,,Phir doosra.
+Dialogue: 0,0:00:14.68,0:00:17.02,Sub,,0,0,0,,Cockpit mein ek tez "bong"…
+Dialogue: 0,0:00:17.02,0:00:18.67,Sub,,0,0,0,,aur kai screens andheri.
+Dialogue: 0,0:00:18.67,0:00:19.94,Sub,,0,0,0,,Pilots ko ab tak pata
+Dialogue: 0,0:00:19.94,0:00:21.22,Sub,,0,0,0,,nahi tha - kyun.
+Dialogue: 0,0:00:21.39,0:00:23.10,Sub,,0,0,0,,Fuel kilo mein naapna tha,
+Dialogue: 0,0:00:23.10,0:00:24.99,Sub,,0,0,0,,par hisaab pound mein ho gaya.
+Dialogue: 0,0:00:24.99,0:00:26.12,Sub,,0,0,0,,Jaise das kilo aata
+Dialogue: 0,0:00:26.12,0:00:27.11,Sub,,0,0,0,,mangao, aur aadhe
+Dialogue: 0,0:00:27.11,0:00:28.18,Sub,,0,0,0,,se bhi kam aaye.
+Dialogue: 0,0:00:28.18,0:00:29.57,Sub,,0,0,0,,Ab sawaal ek tha
+Dialogue: 0,0:00:29.57,0:00:30.54,Sub,,0,0,0,,bina engine,
+Dialogue: 0,0:00:30.54,0:00:32.46,Sub,,0,0,0,,yeh jahaz kitni door jaayega?
+Dialogue: 0,0:00:32.64,0:00:33.63,Sub,,0,0,0,,First officer ko
+Dialogue: 0,0:00:33.63,0:00:34.92,Sub,,0,0,0,,yaad aaya - Gimli.
+Dialogue: 0,0:00:34.92,0:00:36.04,Sub,,0,0,0,,Par unhe nahi pata
+Dialogue: 0,0:00:36.04,0:00:37.24,Sub,,0,0,0,,tha - woh runway ab
+Dialogue: 0,0:00:37.24,0:00:38.58,Sub,,0,0,0,,runway nahi raha.
+Dialogue: 0,0:00:38.76,0:00:40.63,Sub,,0,0,0,,Neeche car race chal rahi thi.
+Dialogue: 0,0:00:40.63,0:00:41.96,Sub,,0,0,0,,Pahiye zameen par…
+Dialogue: 0,0:00:41.96,0:00:43.43,Sub,,0,0,0,,aage ka pahiya toota…
+Dialogue: 0,0:00:43.43,0:00:44.38,Sub,,0,0,0,,chingaariyan.
+Dialogue: 0,0:00:44.38,0:00:46.30,Sub,,0,0,0,,Sab unhattar log bach gaye.
+Dialogue: 0,0:00:46.30,0:00:47.18,Sub,,0,0,0,,Par kahani yahin
+Dialogue: 0,0:00:47.18,0:00:48.29,Sub,,0,0,0,,khatam nahi hui.
+Dialogue: 0,0:00:48.46,0:00:49.77,Sub,,0,0,0,,Yeh jahaz pachees
+Dialogue: 0,0:00:49.77,0:00:50.86,Sub,,0,0,0,,saal aur uda.
+Dialogue: 0,0:00:50.86,0:00:52.34,Sub,,0,0,0,,Phir use neelaam kiya gaya…
+Dialogue: 0,0:00:52.34,0:00:53.64,Sub,,0,0,0,,aur woh bika hi nahi.
+Dialogue: 0,0:00:53.64,0:00:55.04,Sub,,0,0,0,,Jise fuel ne chhoda…
+Dialogue: 0,0:00:55.04,0:00:56.04,Sub,,0,0,0,,use khareedaaron
+Dialogue: 0,0:00:56.04,0:00:57.23,Sub,,0,0,0,,ne bhi chhoda.

@@ -1,0 +1,7 @@
+__pycache__/
+*.json
+.env
+!render/remotion/*.json
+!work/**/*.json
+!work/*.json
+!scripts/*.json
