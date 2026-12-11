@@ -22,9 +22,9 @@ jobs:
       ARTIFACT_KEY: ${{ secrets.ARTIFACT_KEY }}
     defaults: { run: { working-directory: d } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Private data repo -> d/ (all data, reports and run branches live there)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
       - name: Kaggle status
         id: st
@@ -49,7 +49,7 @@ jobs:
           { echo '## Kaggle render'; echo '```'; cat in/timing.json 2>/dev/null; tail -40 in/render.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Test run (no work/render.json) -> raw output artifact
         if: steps.st.outputs.state != '' && hashFiles('d/work/render.json') == ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with: { name: kaggle-render, path: d/in.enc, retention-days: 1 }
       - name: Record failure
         if: steps.st.outputs.state == 'failed' && hashFiles('d/work/render.json') != ''
@@ -74,7 +74,7 @@ jobs:
           tail -30 work/qa/qa.txt
           # public repo: anyone signed in can download artifacts, so only an encrypted copy is uploaded
           openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:ARTIFACT_KEY -in final.mp4 -out final.enc
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: steps.st.outputs.state == 'done' && hashFiles('d/work/render.json') != ''
         with: { name: final, path: d/final.enc, retention-days: 1 }
       - name: Assemble failed -> record it so the session's wait loop stops
