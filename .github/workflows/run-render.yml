@@ -16,6 +16,7 @@ jobs:
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      TOOLS_CACHE: "1"  # attach the prebuilt Kaggle "stickman-tools" output (Node + node_modules + browser)
     defaults: { run: { working-directory: d } }
     steps:
       - uses: actions/checkout@v5

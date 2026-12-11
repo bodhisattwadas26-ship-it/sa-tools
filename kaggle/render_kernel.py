@@ -39,7 +39,21 @@ ENV = dict(os.environ)
 os.makedirs(PROJ, exist_ok=True)
 tarfile.open(fileobj=io.BytesIO(base64.b64decode(PAYLOAD)), mode="r:gz").extractall(PROJ)
 
+CACHE = "/kaggle/input/stickman-tools/tools.tar.gz"
+def cached():
+    # Reuse the prebuilt tools only if they were built from this exact package-lock.json.
+    import hashlib
+    if not os.path.exists(CACHE): return False
+    sh(f"tar xzf {CACHE} -C /tmp lock.sha", cwd="/tmp", check=False)
+    want = hashlib.sha256(open(f"{PROJ}/package-lock.json", "rb").read()).hexdigest()
+    if not os.path.exists("/tmp/lock.sha") or open("/tmp/lock.sha").read().strip() != want:
+        log("tools cache: package-lock changed, installing normally"); return False
+    sh(f"tar xzf {CACHE} -C /tmp node-{NODE_VER}-linux-x64 && tar xzf {CACHE} -C {PROJ} node_modules", cwd="/tmp")
+    log("tools cache: used"); return True
+
 def node():
+    if cached():
+        ENV["PATH"] = f"/tmp/node-{NODE_VER}-linux-x64/bin:" + ENV["PATH"]; T["cache"] = 1; return
     url = f"https://nodejs.org/dist/{NODE_VER}/node-{NODE_VER}-linux-x64.tar.xz"
     urllib.request.urlretrieve(url, "/tmp/node.tar.xz")
     sh("tar xJf /tmp/node.tar.xz -C /tmp && rm /tmp/node.tar.xz", cwd="/tmp")
@@ -47,12 +61,12 @@ def node():
     sh("node -v && nvidia-smi -L || true", check=False)
 
 def deps():
-    sh("npm ci --no-audit --no-fund")
+    if not T.get("cache"): sh("npm ci --no-audit --no-fund")
     # Chrome headless shell system libs (no-op where already present)
     sh("(apt-get install -y -qq libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libxkbcommon0 libxcomposite1 "
        "libxdamage1 libxrandr2 libgbm1 libpango-1.0-0 libasound2 >/dev/null 2>&1 || "
        "(apt-get update -qq && apt-get install -y -qq libnss3 libgbm1 libxkbcommon0 libasound2 >/dev/null 2>&1)) || true", check=False)
-    sh("npx remotion browser ensure")
+    sh("npx remotion browser ensure")  # no-op when the cached node_modules already holds the browser
 
 def render(gl, frames, out):
     f = f"--frames={frames}" if frames else ""

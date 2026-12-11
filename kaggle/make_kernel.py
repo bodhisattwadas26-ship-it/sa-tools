@@ -19,6 +19,8 @@ if not user or "@" in user or " " in user:
 open(os.path.join(out, "user.txt"), "w").write(user)
 json.dump({"id": f"{user}/stickman-render", "title": "stickman-render", "code_file": "render_kernel.py",
            "language": "python", "kernel_type": "script", "is_private": True, "enable_gpu": os.environ.get("KAGGLE_GPU", "1") == "1",
-           "enable_internet": True, "dataset_sources": [], "competition_sources": [], "kernel_sources": []},
+           "enable_internet": True, "dataset_sources": [], "competition_sources": [],
+           # TOOLS_CACHE=1: attach the "stickman-tools" notebook output (Node + node_modules + browser, cloud/kaggle_tools_notebook.ipynb)
+           "kernel_sources": [f"{user}/stickman-tools"] if os.environ.get("TOOLS_CACHE", "0") == "1" else []},
           open(os.path.join(out, "kernel-metadata.json"), "w"), indent=1)
 print(f"kernel {user}/stickman-render: {len(src)//1024} KB")
