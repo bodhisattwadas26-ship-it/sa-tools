@@ -1,5 +1,6 @@
 name: run-upload
-# After the score gate passes, Claude pushes work/upload.json {"title":..., "desc":..., "tag":...}.
+# After the score gate passes, Claude pushes work/upload.json {"title":..., "desc":..., "tag":..., "publish":"tue"|"fri", "publish_time":"18:30"}.
+# publish (optional): stays Private, YouTube publishes it on the next Tue/Fri at publish_time IST (default 18:30).
 # Uploads the "final" artifact of the last run-render (Private, AI label, upload_api.py rules) and writes
 # scripts/<video_id>.json on main for the analytics line-at-drop feature.
 on:
@@ -29,10 +30,10 @@ jobs:
         run: |
           gh run download "$(jq -r .run_id work/qa/render_run.json)" -R "$GITHUB_REPOSITORY" -n final -D .
           openssl enc -d -aes-256-cbc -pbkdf2 -pass env:ARTIFACT_KEY -in final.enc -out final.mp4 && rm final.enc
-      - name: Upload (Private)
+      - name: Upload (Private, or scheduled publish if upload.json has "publish")
         run: |
           jq -r .desc work/upload.json > /tmp/desc.txt
-          cd ../cloud && python upload_api.py upload "$OLDPWD/final.mp4" --title "$(jq -r .title "$OLDPWD/work/upload.json")" --desc-file /tmp/desc.txt --extra-tag "$(jq -r '.tag // ""' "$OLDPWD/work/upload.json")" > /tmp/up.txt  # public log: no title
+          cd ../cloud && python upload_api.py upload "$OLDPWD/final.mp4" --title "$(jq -r .title "$OLDPWD/work/upload.json")" --desc-file /tmp/desc.txt --extra-tag "$(jq -r '.tag // ""' "$OLDPWD/work/upload.json")" $(jq -r 'if .publish then "--publish \(.publish) --publish-time \(.publish_time // "18:30")" else "" end' "$OLDPWD/work/upload.json") > /tmp/up.txt  # public log: no title
           grep -o 'VIDEO_ID=.*' /tmp/up.txt | cut -d= -f2 > "$OLDPWD/work/video_id.txt"
       - name: Save the final MP4 in Drive videos/ (skipped until secret DRIVE_UPLOAD_TOKEN exists)
         if: env.DRIVE_UPLOAD_TOKEN != ''
