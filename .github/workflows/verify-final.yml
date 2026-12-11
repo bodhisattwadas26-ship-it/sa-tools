@@ -1,0 +1,31 @@
+name: verify-final
+# TEMP (branch only, not for main): checks the encrypted "final" of a gh-render run for blinks at the 20 seams.
+on: { push: { branches: [claude/project-thread-zqkppg], paths: [.github/workflows/verify-final.yml] } }
+permissions: { actions: read, contents: read }
+jobs:
+  v:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}", ARTIFACT_KEY: "${{ secrets.ARTIFACT_KEY }}" }
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          gh run download 48727044135 -R "$GITHUB_REPOSITORY" -n final -D .
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:ARTIFACT_KEY -in final.enc -out f.mp4
+          sudo apt-get install -y -qq ffmpeg >/dev/null; pip install -q numpy
+          python3 pipeline/10_research_tools/glitch_check.py f.mp4 || true
+          ffmpeg -v info -i f.mp4 -vf "blackdetect=d=0.03:pix_th=0.05,freezedetect=n=0.001:d=0.5" -an -f null - 2>&1 | grep -E "black_start|freeze_start|freeze_duration" || echo "no black frames, no freezes >= 0.5 s"
+          python3 - <<'PY'
+          import subprocess, numpy as np
+          W,H=180,320
+          raw=subprocess.run(["ffmpeg","-v","error","-i","f.mp4","-vf",f"scale={W}:{H}","-f","rawvideo","-pix_fmt","gray","-"],capture_output=True,check=True).stdout
+          v=np.frombuffer(raw,np.uint8).reshape(-1,H,W).astype(np.float32)
+          d=np.array([np.abs(v[i]-v[i-1]).mean() for i in range(1,len(v))])  # d[i-1] = diff into frame i
+          n=len(v); p=20; seams=[n*i//p for i in range(1,p)]
+          med=np.median(d)
+          print(f"frames {n}, median frame-to-frame diff {med:.2f}, 99th pct {np.percentile(d,99):.2f}")
+          for s in seams:
+              into=d[s-1]; around=np.r_[d[s-6:s-1],d[s:s+5]]
+              flag="  <-- JUMP?" if into>max(3*np.median(around),2*med,4) else ""
+              print(f"seam at frame {s} ({s/30:.2f}s): diff {into:.2f} vs neighbours {np.median(around):.2f}{flag}")
+          PY
+          ffmpeg -v error -i f.mp4 -af "astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.Peak_level" -vn -f null - 2>&1 | tail -1 || true
