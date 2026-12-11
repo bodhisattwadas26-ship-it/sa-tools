@@ -5,7 +5,7 @@ name: render-collect
 # Kaggle done -> download out.mp4, audio mix, mux + subtitles, QA, stills, artifact "final", commit
 # work/qa/render_run.json (run_id of THIS run, read by run-upload) and remove the pending marker.
 # Kaggle failed -> commits work/qa/render_error.txt (log tail) and removes the marker.
-# GPU render still QUEUED 12 h after run-render pushed it (user rule 2026-12-11) -> pushes the same render as a Kaggle
+# GPU render still QUEUED 24 h after run-render pushed it (user rule 2026-12-11) -> pushes the same render as a Kaggle
 # CPU session (kernel stickman-render-cpu), deletes the queued GPU kernel and updates the marker. No Claude step needed.
 # Branch without work/render.json (kaggle-render test) -> just saves Kaggle's output as artifact "kaggle-render".
 on:
@@ -44,11 +44,11 @@ jobs:
             *QUEUED*|*queued*)
               echo "queued"
               if [ -f "$M" ] && [ "$(jq -r '.acc // "gpu"' $M)" = gpu ] &&
-                 [ $(( $(date +%s) - $(date -d "$(jq -r .pushed_at $M)" +%s) )) -ge 43200 ]; then echo "state=tocpu" >> "$GITHUB_OUTPUT"; fi;;
+                 [ $(( $(date +%s) - $(date -d "$(jq -r .pushed_at $M)" +%s) )) -ge 86400 ]; then echo "state=tocpu" >> "$GITHUB_OUTPUT"; fi;;
             *) echo "still rendering";;
           esac
           echo "K=$K" >> "$GITHUB_ENV"
-      - name: GPU queued 12 h -> same render on a Kaggle CPU session
+      - name: GPU queued 24 h -> same render on a Kaggle CPU session
         if: steps.st.outputs.state == 'tocpu'
         env: { TOOLS_CACHE: "1" }
         run: |
@@ -58,7 +58,7 @@ jobs:
           kaggle kernels delete "$K" -y || echo "could not delete the queued GPU kernel (harmless: its output is never collected)"
           git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
           jq --arg t "$(date -u +%FT%TZ)" '.kernel="stickman-render-cpu" | .acc="cpu" | .cpu_pushed_at=$t' $M > /tmp/m && mv /tmp/m $M
-          git add $M && git commit -qm "GPU queued 12 h: render moved to Kaggle CPU" && git push -q
+          git add $M && git commit -qm "GPU queued 24 h: render moved to Kaggle CPU" && git push -q
       - name: Download Kaggle output
         if: steps.st.outputs.state == 'done' || steps.st.outputs.state == 'failed'
         run: |
