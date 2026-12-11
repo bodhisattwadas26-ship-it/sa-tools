@@ -69,6 +69,7 @@ jobs:
           mkdir -p work/qa work/stills
           git clone -q https://github.com/kajisho5/ffmpeg-skill /tmp/ffs && git -C /tmp/ffs checkout -q f282621d55f25e8ded02afb369e7b996918b6854
           { python ../pipeline/10_research_tools/glitch_check.py final.mp4; python ../pipeline/10_research_tools/pacing.py file final.mp4;
+            python ../pipeline/10_research_tools/blink_check.py final.mp4 --seams 300;
             PYTHONPATH=/tmp/ffs/scripts python /tmp/ffs/scripts/check.py final.mp4 --platform shorts; } > work/qa/qa.txt 2>&1 || true
           ffmpeg -v error -i final.mp4 -vf "fps=2,scale=360:-2" -q:v 5 work/stills/s%03d.jpg
           tail -30 work/qa/qa.txt
