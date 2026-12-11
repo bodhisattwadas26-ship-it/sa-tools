@@ -5,6 +5,8 @@ name: render-collect
 # Kaggle done -> download out.mp4, audio mix, mux + subtitles, QA, stills, artifact "final", commit
 # work/qa/render_run.json (run_id of THIS run, read by run-upload) and remove the pending marker.
 # Kaggle failed -> commits work/qa/render_error.txt (log tail) and removes the marker.
+# GPU render still QUEUED 12 h after run-render pushed it (user rule 2026-12-11) -> pushes the same render as a Kaggle
+# CPU session (kernel stickman-render-cpu), deletes the queued GPU kernel and updates the marker. No Claude step needed.
 # Branch without work/render.json (kaggle-render test) -> just saves Kaggle's output as artifact "kaggle-render".
 on:
   workflow_dispatch:
@@ -32,17 +34,33 @@ jobs:
           if [ -f work/render.json ] && [ ! -f work/qa/render_pending.json ]; then echo "nothing pending"; exit 0; fi
           pip install -q -U kaggle
           U=$(echo "$KAGGLE_USERNAME" | tr -d ' \r\n' | sed 's#/*$##; s#.*/##; s#^@##' | tr 'A-Z' 'a-z')  # same cleanup as make_kernel.py
-          K="$U/stickman-render"; [ -n "${{ inputs.ref }}" ] || K="$U/stickman-render-test"
+          M=work/qa/render_pending.json
+          K="$U/$(jq -r '.kernel // "stickman-render"' $M 2>/dev/null || echo stickman-render)"; [ -n "${{ inputs.ref }}" ] || K="$U/stickman-render-test"
           s=$(kaggle kernels status "$K" 2>&1 | tail -1); echo "$s"
           kaggle kernels logs "$K" 2>/dev/null | grep -oE '(Rendered|Encoded) [0-9]+/[0-9]+|== [a-z_]+[^"]*' | tail -1 | sed 's/^/progress: /' || true
           case "$s" in
             *COMPLETE*|*complete*) echo "state=done" >> "$GITHUB_OUTPUT";;
             *ERROR*|*error*|*CANCEL*|*cancel*) echo "state=failed" >> "$GITHUB_OUTPUT";;
+            *QUEUED*|*queued*)
+              echo "queued"
+              if [ -f "$M" ] && [ "$(jq -r '.acc // "gpu"' $M)" = gpu ] &&
+                 [ $(( $(date +%s) - $(date -d "$(jq -r .pushed_at $M)" +%s) )) -ge 43200 ]; then echo "state=tocpu" >> "$GITHUB_OUTPUT"; fi;;
             *) echo "still rendering";;
           esac
           echo "K=$K" >> "$GITHUB_ENV"
+      - name: GPU queued 12 h -> same render on a Kaggle CPU session
+        if: steps.st.outputs.state == 'tocpu'
+        env: { TOOLS_CACHE: "1" }
+        run: |
+          J=work/render.json; M=work/qa/render_pending.json
+          KAGGLE_GPU=0 KERNEL=stickman-render-cpu python ../kaggle/make_kernel.py work/remotion "$(jq -r .entry $J)" "$(jq -r .comp $J)" "$(jq -r '.frames // ""' $J)" /tmp/kernel
+          kaggle kernels push -p /tmp/kernel
+          kaggle kernels delete "$K" -y || echo "could not delete the queued GPU kernel (harmless: its output is never collected)"
+          git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
+          jq --arg t "$(date -u +%FT%TZ)" '.kernel="stickman-render-cpu" | .acc="cpu" | .cpu_pushed_at=$t' $M > /tmp/m && mv /tmp/m $M
+          git add $M && git commit -qm "GPU queued 12 h: render moved to Kaggle CPU" && git push -q
       - name: Download Kaggle output
-        if: steps.st.outputs.state != ''
+        if: steps.st.outputs.state == 'done' || steps.st.outputs.state == 'failed'
         run: |
           kaggle kernels output "$K" -p in -o || true
           cat in/timing.json 2>/dev/null || true

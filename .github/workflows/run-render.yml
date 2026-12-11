@@ -32,9 +32,9 @@ jobs:
           # user rule 2026-12-11 22:52 IST: Kaggle GPU T4 x2 ("NvidiaTeslaT4" = T4 x2). If Kaggle refuses it
           # (weekly GPU quota used up), push the same render as a CPU session; the kernel itself also falls back
           # to software GL when it finds no working GPU.
-          python kaggle/make_kernel.py "${A[@]}"
+          python kaggle/make_kernel.py "${A[@]}"; echo "ACC=gpu" >> "$GITHUB_ENV"
           if ! kaggle kernels push -p /tmp/kernel --accelerator NvidiaTeslaT4; then
-            echo "GPU push refused -> CPU session"
+            echo "GPU push refused -> CPU session"; echo "ACC=cpu" >> "$GITHUB_ENV"
             KAGGLE_GPU=0 python kaggle/make_kernel.py "${A[@]}"; kaggle kernels push -p /tmp/kernel
           fi
       - name: Mark render pending (render-collect looks for this file)
@@ -43,5 +43,6 @@ jobs:
         run: |
           git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
           mkdir -p work/qa && rm -f work/qa/render_run.json work/qa/render_error.txt
-          echo "{\"push_run_id\": \"$GITHUB_RUN_ID\", \"sha\": \"$(git rev-parse HEAD)\", \"pushed_at\": \"$(date -u +%FT%TZ)\"}" > work/qa/render_pending.json
+          # kernel + acc: render-collect moves a GPU render still QUEUED after 12 h to a Kaggle CPU session (user rule 2026-12-11)
+          echo "{\"push_run_id\": \"$GITHUB_RUN_ID\", \"sha\": \"$(git rev-parse HEAD)\", \"pushed_at\": \"$(date -u +%FT%TZ)\", \"kernel\": \"stickman-render\", \"acc\": \"$ACC\"}" > work/qa/render_pending.json
           git add -A work/qa && git commit -qm "render pending on Kaggle" && git push -q
