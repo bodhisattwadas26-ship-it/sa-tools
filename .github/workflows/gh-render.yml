@@ -1,0 +1,163 @@
+name: gh-render
+# Render a video on GitHub runners (replaces the Kaggle render; Kaggle run-render stays as automatic fallback).
+# Dispatch:  gh api -X POST repos/<this repo>/actions/workflows/gh-render.yml/dispatches -f ref=main -f "inputs[ref]=<branch in D>"
+# The branch needs work/render.json {"entry","comp","frames":"","subs":"..."}, work/remotion/ (with package-lock.json), work/audio/.
+# Empty ref = test: renders the public Gimli 2K composition from render/remotion and saves it as artifact "gh-render-test".
+# Jobs: plan (frame count -> up to 20 ranges) -> render (20 parallel CPU jobs, swangle, concurrency 1, same flags as Kaggle)
+#       -> assemble (lossless concat, audio mix, subs, QA, stills, artifact "final", commits work/qa/render_run.json).
+# Any failure on a real run -> dispatches run-render (Kaggle) for the same branch, which commits work/qa/render_pending.json.
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "branch in the private data repo (vars.DATA_REPO); empty = Gimli 2K test", required: false, default: "" }
+      parts: { description: "parallel render jobs (1-20)", required: false, default: "20" }
+  push: { branches: [claude/project-thread-zqkppg] }  # TEST ONLY: remove before main
+permissions: { contents: write, actions: write }
+concurrency: { group: "gh-render-${{ inputs.ref }}", cancel-in-progress: false }
+defaults: { run: { shell: bash } }
+env:
+  REF: ${{ inputs.ref }}
+  # real run: the Remotion project lives in the private branch; test: the public Gimli project
+  PROJ: ${{ inputs.ref != '' && 'd/work/remotion' || 'render/remotion' }}
+  ARTIFACT_KEY: ${{ secrets.ARTIFACT_KEY }}
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs: { ranges: "${{ steps.split.outputs.ranges }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private data repo -> d/
+        if: inputs.ref != ''
+        uses: actions/checkout@v4
+        with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref }}", path: d }
+      - id: job
+        name: Job (story names masked in public logs)
+        run: |
+          if [ -n "$REF" ]; then J=d/work/render.json; E=$(jq -r .entry $J); C=$(jq -r .comp $J); F=$(jq -r '.frames // ""' $J)
+          else E=src/sandboxes/gimli/index.tsx; C=GimliShort2K; F=""; fi
+          echo "::add-mask::$C"; echo "::add-mask::$(basename "$(dirname "$E")")"
+          { echo "E=$E"; echo "C=$C"; echo "F=$F"; } >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - id: nm
+        uses: actions/cache@v4
+        with: { path: "${{ env.PROJ }}/node_modules", key: "nm-${{ runner.os }}-${{ hashFiles(format('{0}/package-lock.json', env.PROJ)) }}" }
+      - name: npm ci + Chrome headless shell (cached with node_modules)
+        if: steps.nm.outputs.cache-hit != 'true'
+        working-directory: ${{ env.PROJ }}
+        run: npm ci --no-audit --no-fund && npx remotion browser ensure
+      - id: split
+        name: Frame ranges
+        working-directory: ${{ env.PROJ }}
+        run: |
+          if [ -n "$F" ]; then A=${F%-*}; B=${F#*-}
+          else
+            N=$(npx remotion compositions "$E" --gl=swangle 2>/dev/null | awk -v c="$C" '$1==c {for(i=4;i<=NF;i++) if($i ~ /^[0-9]+$/){print $i; exit}}')
+            [ -n "$N" ] || { echo "could not read composition length"; exit 1; }
+            A=0; B=$((N-1))
+          fi
+          P=${{ inputs.parts || 20 }}; [ "$P" -ge 1 ] && [ "$P" -le 20 ] || P=20
+          R=$(python3 -c "
+          import json,sys; a,b,p=map(int,sys.argv[1:]); n=b-a+1; p=min(p,n); s=[a+n*i//p for i in range(p+1)]
+          print(json.dumps([f'{s[i]}-{s[i+1]-1}' for i in range(p)]))" "$A" "$B" "$P")
+          echo "frames $A-$B in $P parts: $R"; echo "ranges=$R" >> "$GITHUB_OUTPUT"
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy: { fail-fast: true, max-parallel: 20, matrix: { range: "${{ fromJSON(needs.plan.outputs.ranges) }}" } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private data repo -> d/
+        if: inputs.ref != ''
+        uses: actions/checkout@v4
+        with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref }}", path: d }
+      - name: Job (story names masked in public logs)
+        run: |
+          if [ -n "$REF" ]; then E=$(jq -r .entry d/work/render.json); C=$(jq -r .comp d/work/render.json)
+          else E=src/sandboxes/gimli/index.tsx; C=GimliShort2K; fi
+          echo "::add-mask::$C"; echo "::add-mask::$(basename "$(dirname "$E")")"
+          { echo "E=$E"; echo "C=$C"; } >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - id: nm
+        uses: actions/cache/restore@v4
+        with: { path: "${{ env.PROJ }}/node_modules", key: "nm-${{ runner.os }}-${{ hashFiles(format('{0}/package-lock.json', env.PROJ)) }}" }
+      - if: steps.nm.outputs.cache-hit != 'true'
+        working-directory: ${{ env.PROJ }}
+        run: npm ci --no-audit --no-fund && npx remotion browser ensure
+      - name: Render frames ${{ matrix.range }} (2K, CPU WebGL, 1 tab like Kaggle)
+        working-directory: ${{ env.PROJ }}
+        run: |
+          T=$(date +%s)
+          npx remotion render "$E" "$C" /tmp/part.mp4 --frames=${{ matrix.range }} --gl=swangle --concurrency=1 --timeout=600000 --log=info
+          echo "range ${{ matrix.range }}: $(( $(date +%s) - T )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          A=${{ matrix.range }}; printf '%05d' "${A%-*}" > /tmp/start
+          # public repo: anyone signed in can download artifacts, so only an encrypted copy is uploaded
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:ARTIFACT_KEY -in /tmp/part.mp4 -out "/tmp/p$(cat /tmp/start).enc"
+          echo "N=$(cat /tmp/start)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with: { name: "part-${{ env.N }}", path: "/tmp/p${{ env.N }}.enc", retention-days: 1 }
+
+  assemble:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private data repo -> d/
+        if: inputs.ref != ''
+        uses: actions/checkout@v4
+        with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref }}", path: d }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "part-*", merge-multiple: true, path: parts }
+      - name: Join parts losslessly -> d/in/out.mp4
+        run: |
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core >/dev/null
+          mkdir -p d/in
+          for f in parts/p*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -pass env:ARTIFACT_KEY -in "$f" -out "${f%.enc}.mp4"; done
+          ls parts/p*.mp4 | sort | sed "s#^#file '$PWD/#; s#\$#'#" > /tmp/list.txt
+          ffmpeg -v error -y -f concat -safe 0 -i /tmp/list.txt -c copy -an d/in/out.mp4
+          ffprobe -v error -count_packets -select_streams v:0 -show_entries stream=nb_read_packets,width,height -of csv=p=0 d/in/out.mp4 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Test run -> artifact "gh-render-test" (Gimli is already public in this repo, so not encrypted)
+        if: inputs.ref == ''
+        uses: actions/upload-artifact@v4
+        with: { name: gh-render-test, path: d/in/out.mp4, retention-days: 1 }
+      - name: Assemble (audio mix, mux + subtitles) + QA
+        if: inputs.ref != ''
+        working-directory: d
+        run: |
+          pip install -q numpy scipy scenedetect[opencv-headless]
+          [ -f work/audio/mix.wav ] || (cd work/audio && python mix.py)
+          SUBS=$(jq -r '.subs // ""' work/render.json)
+          bash ../cloud/finalize.sh in/out.mp4 work/audio/mix.wav final.mp4 $SUBS
+          mkdir -p work/qa work/stills
+          git clone -q https://github.com/kajisho5/ffmpeg-skill /tmp/ffs && git -C /tmp/ffs checkout -q f282621d55f25e8ded02afb369e7b996918b6854
+          { python ../pipeline/10_research_tools/glitch_check.py final.mp4; python ../pipeline/10_research_tools/pacing.py file final.mp4;
+            PYTHONPATH=/tmp/ffs/scripts python /tmp/ffs/scripts/check.py final.mp4 --platform shorts; } > work/qa/qa.txt 2>&1 || true
+          ffmpeg -v error -i final.mp4 -vf "fps=2,scale=360:-2" -q:v 5 work/stills/s%03d.jpg
+          tail -30 work/qa/qa.txt
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:ARTIFACT_KEY -in final.mp4 -out final.enc
+      - if: inputs.ref != ''
+        uses: actions/upload-artifact@v4
+        with: { name: final, path: d/final.enc, retention-days: 1 }
+      - name: Commit QA + stills + render_run.json (run-upload reads it)
+        if: inputs.ref != ''
+        working-directory: d
+        run: |
+          git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
+          rm -f work/qa/render_error.txt work/qa/render_pending.json
+          echo "{\"run_id\": \"$GITHUB_RUN_ID\", \"renderer\": \"github\"}" > work/qa/render_run.json
+          git add -A work/qa work/stills && git commit -qm "render QA" && git push -q
+
+  fallback:
+    needs: [plan, render, assemble]
+    if: failure() && inputs.ref != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - name: GitHub render failed -> start the Kaggle render (run-render) for the same branch
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/run-render.yml/dispatches" -f ref=main -f "inputs[ref]=$REF"
