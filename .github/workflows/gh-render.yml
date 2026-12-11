@@ -11,7 +11,6 @@ on:
     inputs:
       ref: { description: "branch in the private data repo (vars.DATA_REPO); empty = Gimli 2K test", required: false, default: "" }
       parts: { description: "parallel render jobs (1-20)", required: false, default: "20" }
-  push: { branches: [claude/project-thread-zqkppg] }  # TEST ONLY: remove before main
 permissions: { contents: write, actions: write }
 concurrency: { group: "gh-render-${{ inputs.ref }}", cancel-in-progress: false }
 defaults: { run: { shell: bash } }
