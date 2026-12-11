@@ -20,9 +20,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     defaults: { run: { working-directory: d } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Private data repo -> d/ (all data, reports and run branches live there)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
       - run: pip install -q requests
       - name: Get the final MP4 from the render run

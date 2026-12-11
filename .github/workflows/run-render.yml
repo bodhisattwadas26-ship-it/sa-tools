@@ -16,18 +16,19 @@ jobs:
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      TOOLS_CACHE: "1"  # attach the prebuilt Kaggle "stickman-tools" output (Node + node_modules + browser)
     defaults: { run: { working-directory: d } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Private data repo -> d/ (all data, reports and run branches live there)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
       - run: pip install -q -U kaggle
-      - name: Push the render to Kaggle (GPU, falls back to CPU)
+      - name: Push the render to Kaggle (CPU only)
         run: |
           A=(work/remotion "$(jq -r .entry work/render.json)" "$(jq -r .comp work/render.json)" "$(jq -r '.frames // ""' work/render.json)" /tmp/kernel)
-          python ../kaggle/make_kernel.py "${A[@]}"
-          kaggle kernels push -p /tmp/kernel --accelerator NvidiaTeslaT4 || { KAGGLE_GPU=0 python ../kaggle/make_kernel.py "${A[@]}"; kaggle kernels push -p /tmp/kernel; }
+          KAGGLE_GPU=0 python ../kaggle/make_kernel.py "${A[@]}"  # user rule 2026-12-11: Kaggle CPU only, never GPU
+          kaggle kernels push -p /tmp/kernel
       - name: Mark render pending (render-collect looks for this file)
         run: |
           git config user.name "stickman-bot"; git config user.email "actions@users.noreply.github.com"
