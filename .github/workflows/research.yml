@@ -22,7 +22,7 @@ jobs:
         with: { repository: "${{ vars.DATA_REPO }}", token: "${{ secrets.DATA_REPO_TOKEN }}", ref: "${{ inputs.ref || 'main' }}", path: d }
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - run: pip install -q -U yt-dlp youtube-transcript-api youtube-comment-downloader
+      - run: pip install -q -U yt-dlp youtube-transcript-api youtube-comment-downloader requests
       - name: Run research.py
         env:  # Data API fallback for stats when yt-dlp is bot-blocked (same OAuth as daily.yml)
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
@@ -43,6 +43,15 @@ jobs:
             echo "videos_with_heatmap: $heat"; echo "bot_block_lines: $blocked";
             echo "fallback: if scan failed or RESEARCH.md is thin, use TubeLab + API as CLOUD_RUN.md says"; } > "$O/STATUS.txt"
           grep -E "^(scan|story_deepdive|videos_with_heatmap|bot_block_lines):" "$O/STATUS.txt"  # public log: no topic names
+      - name: Our last 3 Shorts' retention -> yt-retention (cloud stand-in for the Studio export; must-use item)
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          O="$PWD/work/research/retention"
+          (cd "$GITHUB_WORKSPACE" && python cloud/retention_csv.py "$O" 3) > /tmp/ret.log 2>&1 || echo "retention: failed" >> work/research/STATUS.txt
+          tail -1 /tmp/ret.log | grep -o 'retention curves: [0-9]*' || true  # public log: count only
       - name: Commit results
         if: always()
         run: |
